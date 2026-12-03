@@ -1,5 +1,4 @@
 import uuid
-import re
 from fastapi import status
 from sqlalchemy import select
 from sqlalchemy.orm import selectinload
@@ -7,6 +6,15 @@ from botocore.exceptions import ClientError
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...middlewares.logging import logger
+from ..file_validation import (
+    DISCUSSION_ATTACHMENT,
+    IMAGE_EXTENSIONS,
+    FileValidationError,
+    get_allowed_extension,
+    invalid_file_response,
+    random_file_name,
+    remember_original_name,
+)
 from ...configs.s3_config import s3_client, public_object_url
 from ...configs.env_config import env_config
 from ...database.discussion.models import CommentAttachment, DiscussionAttachment
@@ -36,8 +44,16 @@ async def generate_presigned_url_handler(
         CustomJSONResponse: A JSON response with the created discussion details and relevant metadata.
     """
     logger.info(f"{authorized_user['email']} - Execution started")
-    safe_file_name = re.sub(r"[^\w.\-]", "_", req_params.file_name)
     try:
+        # Inline markdown content is publicly readable, so it is limited to images.
+        allowed_extensions = (
+            IMAGE_EXTENSIONS
+            if req_params.type_of_upload == UploadType.CONTENT
+            else DISCUSSION_ATTACHMENT.extensions
+        )
+        extension = get_allowed_extension(req_params.file_name, allowed_extensions)
+        safe_file_name = random_file_name(extension)
+
         if req_params.type_of_upload == UploadType.CONTENT:
             object_key = f"public/{authorized_user['user_id']}/{req_params.batch_id}/{safe_file_name}"
         else:
@@ -51,6 +67,10 @@ async def generate_presigned_url_handler(
                 "ContentType": "application/octet-stream",
             },
             ExpiresIn=300,
+        )
+
+        await remember_original_name(
+            env_config.DISCUSSION_S3_BUCKET, object_key, req_params.file_name
         )
 
         public_url = public_object_url(env_config.DISCUSSION_S3_BUCKET, object_key)
@@ -78,6 +98,10 @@ async def generate_presigned_url_handler(
             },
         )
 
+    except FileValidationError as exc:
+        logger.warning(f"{authorized_user['email']} - Upload rejected: {exc}")
+        return invalid_file_response(exc)
+
     except Exception as e:
         logger.error(f"{authorized_user['email']} - Error: {str(e)}")
         return CustomBackendError(
@@ -87,6 +111,17 @@ async def generate_presigned_url_handler(
 
     finally:
         logger.info(f"{authorized_user['email']} - Execution completed")
+
+
+def _is_own_upload_key(object_key: str, user_id: uuid.UUID) -> bool:
+    """True for keys of the form {public|private}/{user_id}/{batch_id}/{name}."""
+    parts = object_key.split("/")
+    return (
+        len(parts) == 4
+        and parts[0] in ("public", "private")
+        and parts[1] == str(user_id)
+        and all(part not in ("", ".", "..") for part in parts)
+    )
 
 
 async def delete_attachment_handler(
@@ -110,10 +145,13 @@ async def delete_attachment_handler(
     try:
         comment_attachment = None
         discussion_attachment = None
-        attachment_user_id = uuid.UUID(req_params.object_key.split("/")[1])
 
-        if req_params.pre_creation:
-            if attachment_user_id != authorized_user["user_id"]:
+        # Uploads with no database record (not yet attached, or inline content)
+        # can only be authorized by the owner's user id in the object key.
+        if req_params.pre_creation or req_params.type == UploadType.CONTENT:
+            if not _is_own_upload_key(
+                req_params.object_key, authorized_user["user_id"]
+            ):
                 logger.error(f"{authorized_user['email']} - Forbidden access")
                 return CustomJSONResponse(
                     success=False,

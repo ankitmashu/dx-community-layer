@@ -20,6 +20,12 @@ from ...schemas.discussion.discussion_requests import (
     UpdateDiscussionParams,
 )
 from ...middlewares.logging import logger
+from ..file_validation import (
+    DISCUSSION_ATTACHMENT,
+    FileValidationError,
+    invalid_file_response,
+    promote_upload,
+)
 from ...database.discussion.models import (
     BookmarkedDiscussion,
     DeletedDiscussion,
@@ -808,11 +814,17 @@ async def create_discussion_handler(
                 )
 
                 try:
-                    s3_client.copy_object(
-                        Bucket=env_config.DISCUSSION_S3_BUCKET,
-                        CopySource=f"{env_config.DISCUSSION_S3_BUCKET}/{source_s3_key}",
-                        Key=permanent_s3_key,
+                    await promote_upload(
+                        bucket=env_config.DISCUSSION_S3_BUCKET,
+                        source_key=source_s3_key,
+                        destination_key=permanent_s3_key,
+                        user_id=authorized_user["user_id"],
+                        policy=DISCUSSION_ATTACHMENT,
+                        metadata=metadata,
                     )
+                except FileValidationError as exc:
+                    await db_session.rollback()
+                    return invalid_file_response(exc)
                 except Exception as s3_exc:
                     logger.exception(
                         f"{authorized_user['email']} - S3 copy failed: {str(s3_exc)}"
@@ -979,11 +991,17 @@ async def update_discussion_handler(
                 )
 
                 try:
-                    s3_client.copy_object(
-                        Bucket=env_config.DISCUSSION_S3_BUCKET,
-                        CopySource=f"{env_config.DISCUSSION_S3_BUCKET}/{attachment_key}",
-                        Key=permanent_s3_key,
+                    await promote_upload(
+                        bucket=env_config.DISCUSSION_S3_BUCKET,
+                        source_key=attachment_key,
+                        destination_key=permanent_s3_key,
+                        user_id=authorized_user["user_id"],
+                        policy=DISCUSSION_ATTACHMENT,
+                        metadata=metadata,
                     )
+                except FileValidationError as exc:
+                    await db_session.rollback()
+                    return invalid_file_response(exc)
                 except Exception as s3_exc:
                     logger.exception(
                         f"{authorized_user['email']} - S3 copy failed: {str(s3_exc)}"
