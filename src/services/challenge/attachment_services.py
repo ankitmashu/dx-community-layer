@@ -5,6 +5,15 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...middlewares.logging import logger
+from ..file_validation import (
+    CHALLENGE_ATTACHMENT,
+    IMAGE_EXTENSIONS,
+    FileValidationError,
+    get_allowed_extension,
+    invalid_file_response,
+    random_file_name,
+    remember_original_name,
+)
 from ...configs.s3_config import s3_client, public_object_url
 from ...configs.env_config import env_config
 from ...schemas.default_schemas import AuthorizationData, UserRole
@@ -35,10 +44,19 @@ async def generate_presigned_url_handler(
     logger.info(f"{authorized_user['email']} - Execution started")
 
     try:
+        # Markdown attachments are publicly readable, so they are limited to images.
+        allowed_extensions = (
+            IMAGE_EXTENSIONS
+            if req_params.md_attachment
+            else CHALLENGE_ATTACHMENT.extensions
+        )
+        extension = get_allowed_extension(req_params.file_name, allowed_extensions)
+        safe_file_name = random_file_name(extension)
+
         if req_params.md_attachment:
-            object_key = f"public/{authorized_user['user_id']}/{req_params.batch_id}/{req_params.file_name}"
+            object_key = f"public/{authorized_user['user_id']}/{req_params.batch_id}/{safe_file_name}"
         else:
-            object_key = f"temp/{authorized_user['user_id']}/{req_params.batch_id}/{req_params.file_name}"
+            object_key = f"temp/{authorized_user['user_id']}/{req_params.batch_id}/{safe_file_name}"
 
         presigned_url = s3_client.generate_presigned_url(
             "put_object",
@@ -48,6 +66,10 @@ async def generate_presigned_url_handler(
                 "ContentType": "application/octet-stream",
             },
             ExpiresIn=300,
+        )
+
+        await remember_original_name(
+            env_config.CHALLENGE_S3_BUCKET, object_key, req_params.file_name
         )
 
         return CustomJSONResponse(
@@ -67,6 +89,10 @@ async def generate_presigned_url_handler(
                 ),
             },
         )
+    except FileValidationError as exc:
+        logger.warning(f"{authorized_user['email']} - Upload rejected: {exc}")
+        return invalid_file_response(exc)
+
     except Exception as e:
         logger.error(f"{authorized_user['email']} - Error: {str(e)}")
 

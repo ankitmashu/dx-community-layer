@@ -10,6 +10,12 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...middlewares.logging import logger
+from ..file_validation import (
+    CHALLENGE_ATTACHMENT,
+    FileValidationError,
+    invalid_file_response,
+    promote_upload,
+)
 from ...configs.s3_config import s3_client
 from ...configs.env_config import env_config
 from ...services.discussion.search_services import format_tsquery
@@ -362,11 +368,17 @@ async def create_user_submission_handler(
                 permanent_s3_key = f"private/{authorized_user['user_id']}/{new_competition_submission.competition_id}/{new_competition_submission.id}/submission_attachments/{file_name}"
 
                 try:
-                    s3_client.copy_object(
-                        Bucket=env_config.CHALLENGE_S3_BUCKET,
-                        CopySource=f"{env_config.CHALLENGE_S3_BUCKET}/{source_s3_key}",
-                        Key=permanent_s3_key,
+                    file_name = await promote_upload(
+                        bucket=env_config.CHALLENGE_S3_BUCKET,
+                        source_key=source_s3_key,
+                        destination_key=permanent_s3_key,
+                        user_id=authorized_user["user_id"],
+                        policy=CHALLENGE_ATTACHMENT,
+                        metadata=metadata,
                     )
+                except FileValidationError as exc:
+                    await db_session.rollback()
+                    return invalid_file_response(exc)
                 except Exception as s3_exc:
                     await db_session.rollback()
 
@@ -495,11 +507,17 @@ async def update_user_submission_handler(
                     permanent_s3_key = f"private/{authorized_user['user_id']}/{submission.competition_id.competition_id}/{submission.id}/submission_attachments/{file_name}"
 
                     try:
-                        s3_client.copy_object(
-                            Bucket=env_config.CHALLENGE_S3_BUCKET,
-                            CopySource=f"{env_config.CHALLENGE_S3_BUCKET}/{s3_key}",
-                            Key=permanent_s3_key,
+                        file_name = await promote_upload(
+                            bucket=env_config.CHALLENGE_S3_BUCKET,
+                            source_key=s3_key,
+                            destination_key=permanent_s3_key,
+                            user_id=authorized_user["user_id"],
+                            policy=CHALLENGE_ATTACHMENT,
+                            metadata=metadata,
                         )
+                    except FileValidationError as exc:
+                        await db_session.rollback()
+                        return invalid_file_response(exc)
                     except Exception as s3_exc:
                         await db_session.rollback()
 
@@ -801,11 +819,17 @@ async def publish_submission_service(
                 permanent_s3_key = f"private/{authorized_user['user_id']}/{submission.competition_id}/{submission.id}/evaluation_attachments/{file_name}"
 
                 try:
-                    s3_client.copy_object(
-                        Bucket=env_config.CHALLENGE_S3_BUCKET,
-                        CopySource=f"{env_config.CHALLENGE_S3_BUCKET}/{source_s3_key}",
-                        Key=permanent_s3_key,
+                    file_name = await promote_upload(
+                        bucket=env_config.CHALLENGE_S3_BUCKET,
+                        source_key=source_s3_key,
+                        destination_key=permanent_s3_key,
+                        user_id=authorized_user["user_id"],
+                        policy=CHALLENGE_ATTACHMENT,
+                        metadata=metadata,
                     )
+                except FileValidationError as exc:
+                    await db_session.rollback()
+                    return invalid_file_response(exc)
                 except Exception as s3_exc:
                     logger.exception(
                         f"{authorized_user['email']} - S3 copy failed: {str(s3_exc)}"
@@ -931,11 +955,17 @@ async def admin_edit_submission_evaluation_service(
                 permanent_s3_key = f"private/{authorized_user['user_id']}/{submission.competition_id}/{submission.id}/evaluation_attachments/{file_name}"
 
                 try:
-                    s3_client.copy_object(
-                        Bucket=env_config.CHALLENGE_S3_BUCKET,
-                        CopySource=f"{env_config.CHALLENGE_S3_BUCKET}/{source_s3_key}",
-                        Key=permanent_s3_key,
+                    file_name = await promote_upload(
+                        bucket=env_config.CHALLENGE_S3_BUCKET,
+                        source_key=source_s3_key,
+                        destination_key=permanent_s3_key,
+                        user_id=authorized_user["user_id"],
+                        policy=CHALLENGE_ATTACHMENT,
+                        metadata=metadata,
                     )
+                except FileValidationError as exc:
+                    await db_session.rollback()
+                    return invalid_file_response(exc)
                 except Exception as s3_exc:
                     logger.exception(
                         f"{authorized_user['email']} - S3 copy failed: {str(s3_exc)}"
@@ -1072,11 +1102,17 @@ async def update_user_submission_handler(
                 permanent_s3_key = f"private/{authorized_user['user_id']}/{submission.competition_id}/{submission.id}/attachments/{file_name}"
 
                 try:
-                    s3_client.copy_object(
-                        Bucket=env_config.CHALLENGE_S3_BUCKET,
-                        CopySource=f"{env_config.CHALLENGE_S3_BUCKET}/{source_s3_key}",
-                        Key=permanent_s3_key,
+                    file_name = await promote_upload(
+                        bucket=env_config.CHALLENGE_S3_BUCKET,
+                        source_key=source_s3_key,
+                        destination_key=permanent_s3_key,
+                        user_id=authorized_user["user_id"],
+                        policy=CHALLENGE_ATTACHMENT,
+                        metadata=metadata,
                     )
+                except FileValidationError as exc:
+                    await db_session.rollback()
+                    return invalid_file_response(exc)
                 except Exception as s3_exc:
                     logger.exception(
                         f"{authorized_user['email']} - S3 copy failed: {str(s3_exc)}"
