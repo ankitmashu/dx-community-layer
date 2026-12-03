@@ -7,6 +7,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 from ...middlewares.logging import logger
 from ..file_validation import (
     CHALLENGE_ATTACHMENT,
+    CHALLENGE_IMAGE,
     IMAGE_EXTENSIONS,
     FileValidationError,
     get_allowed_extension,
@@ -48,7 +49,8 @@ async def generate_presigned_url_handler(
         allowed_extensions = (
             IMAGE_EXTENSIONS
             if req_params.md_attachment
-            else CHALLENGE_ATTACHMENT.extensions
+            # The purpose is not known yet; each attach step applies its own policy.
+            else CHALLENGE_ATTACHMENT.extensions | CHALLENGE_IMAGE.extensions
         )
         extension = get_allowed_extension(req_params.file_name, allowed_extensions)
         safe_file_name = random_file_name(extension)

@@ -25,6 +25,7 @@ from ..configs.redis_config import redis_client
 from ..configs.s3_config import s3_client
 from ..middlewares.logging import logger
 from ..schemas.custom_responses import CustomJSONResponse
+from .svg_validation import is_safe_svg
 
 SIGNATURE_READ_BYTES = 8192
 ORIGINAL_NAME_TTL_SECONDS = 24 * 60 * 60
@@ -60,10 +61,17 @@ def _is_json(head: bytes) -> bool:
     return text is not None and text.lstrip().startswith(("{", "["))
 
 
+def _is_webp(head: bytes) -> bool:
+    return head[:4] == b"RIFF" and head[8:12] == b"WEBP"
+
+
 @dataclass(frozen=True)
 class FileType:
     mime_type: str
     matches: Callable[[bytes], bool]
+    # Set when the check needs the whole object, not just its first bytes.
+    # Only allow such a type under a policy that limits the size.
+    needs_full_content: bool = False
 
 
 _JPEG = FileType("image/jpeg", _starts_with(b"\xff\xd8\xff"))
@@ -73,6 +81,9 @@ FILE_TYPES: dict[str, FileType] = {
     "png": FileType("image/png", _starts_with(b"\x89PNG\r\n\x1a\n")),
     "jpg": _JPEG,
     "jpeg": _JPEG,
+    "gif": FileType("image/gif", _starts_with(b"GIF87a", b"GIF89a")),
+    "webp": FileType("image/webp", _is_webp),
+    "svg": FileType("image/svg+xml", is_safe_svg, needs_full_content=True),
     "zip": FileType("application/zip", _starts_with(b"PK\x03\x04", b"PK\x05\x06")),
     "doc": FileType(
         "application/msword", _starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1")
@@ -86,6 +97,9 @@ FILE_TYPES: dict[str, FileType] = {
 }
 
 IMAGE_EXTENSIONS = frozenset({"png", "jpg", "jpeg"})
+COVER_IMAGE_EXTENSIONS = IMAGE_EXTENSIONS | {"gif", "webp", "svg"}
+# SVG is left out: opened directly, it is a document rather than a picture.
+INLINE_EXTENSIONS = IMAGE_EXTENSIONS | {"gif", "webp"}
 
 
 @dataclass(frozen=True)
@@ -104,7 +118,7 @@ CHALLENGE_ATTACHMENT = UploadPolicy(
     frozenset({"pdf", "doc", "docx", "csv", "json", "zip"}) | IMAGE_EXTENSIONS,
     "temp",
 )
-CHALLENGE_IMAGE = UploadPolicy(IMAGE_EXTENSIONS, "temp", 5 * _MB)
+CHALLENGE_IMAGE = UploadPolicy(COVER_IMAGE_EXTENSIONS, "temp", 5 * _MB)
 CHALLENGE_RULES = UploadPolicy(frozenset({"pdf", "doc", "docx"}), "temp", 10 * _MB)
 
 
@@ -192,11 +206,11 @@ async def promote_upload(
     elif policy.max_bytes and size > policy.max_bytes:
         reason = f"File exceeds the {policy.max_bytes // _MB} MB limit."
     else:
+        read_range = {}
+        if not FILE_TYPES[extension].needs_full_content:
+            read_range["Range"] = f"bytes=0-{SIGNATURE_READ_BYTES - 1}"
         response = s3_client.get_object(
-            Bucket=bucket,
-            Key=source_key,
-            Range=f"bytes=0-{SIGNATURE_READ_BYTES - 1}",
-            IfMatch=etag,
+            Bucket=bucket, Key=source_key, IfMatch=etag, **read_range
         )
         with response["Body"] as body:
             head = body.read()
@@ -209,7 +223,7 @@ async def promote_upload(
 
     file_name = await _recall_original_name(bucket, source_key)
     mime_type = FILE_TYPES[extension].mime_type
-    disposition = "inline" if extension in IMAGE_EXTENSIONS else "attachment"
+    disposition = "inline" if extension in INLINE_EXTENSIONS else "attachment"
 
     # CopySourceIfMatch: fail if the object was overwritten after validation.
     s3_client.copy_object(
