@@ -184,3 +184,6 @@ secrets.env
 # OS
 .DS_Store
 Thumbs.db
+
+# Local docs (not committed)
+/docs/
