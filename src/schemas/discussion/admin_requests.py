@@ -19,11 +19,13 @@ from ...database.discussion.enums import (
 class TimeRangeFilter(BaseModel):
     start_date: str = Field(
         ...,
-        description="Start date of the time range to filter by",
+        pattern=r"^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+        description="Start date of the time range to filter by (YYYY-MM-DD)",
     )
     end_date: str = Field(
         ...,
-        description="End date of the time range to filter by",
+        pattern=r"^([0-9]{4}-[0-9]{2}-[0-9]{2})?$",
+        description="End date of the time range to filter by (YYYY-MM-DD)",
     )
 
 
