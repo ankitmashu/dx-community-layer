@@ -1049,6 +1049,29 @@ async def update_user_submission_handler(
                 },
             )
 
+        competition = (
+            await db_session.execute(
+                select(Competition)
+                .where(Competition.id == submission.competition_id)
+                .options(selectinload(Competition.timelines))
+            )
+        ).scalar_one()
+        current_date = datetime.now(pytz.timezone("Asia/Kolkata")).date()
+
+        if (
+            competition.status != CompetitionStatusEnum.PUBLISHED
+            or competition.timelines.submission_ends_at < current_date
+        ):
+            return CustomJSONResponse(
+                success=False,
+                status_code=status.HTTP_400_BAD_REQUEST,
+                message="Submission window has ended",
+                error={
+                    "code": "BAD_REQUEST",
+                    "details": "Submissions can no longer be changed for this competition.",
+                },
+            )
+
         if req_params.title != submission.title:
             submission.title = req_params.title
         if req_params.description != submission.description:
@@ -1149,7 +1172,7 @@ async def update_user_submission_handler(
         logger.error(f"Error: {str(e)}")
         return CustomBackendError(
             message="Failed to update submission",
-            details=str(e),
+            details="Something went wrong. Please contact developers if the issue persists.",
         )
 
 
@@ -1176,6 +1199,20 @@ async def download_user_submission_handler(
                 },
             )
 
+        if (
+            authorized_user["user_role"] != UserRole.COS_ADMIN
+            and authorized_user["user_id"] != submission.user_id
+        ):
+            return CustomJSONResponse(
+                success=False,
+                status_code=status.HTTP_403_FORBIDDEN,
+                message="Forbidden access",
+                error={
+                    "code": "FORBIDDEN",
+                    "details": "You are not authorized to access this resource.",
+                },
+            )
+
         download_urls = []
 
         if req_params.type == DownloadSubmissionType.SUBMISSION:
@@ -1183,7 +1220,7 @@ async def download_user_submission_handler(
         else:
             download_attachments = submission.evaluation_attachments
 
-        for attachment in download_attachments:
+        for attachment in (download_attachments or {}).values():
             # Generate presigned download URL
             download_url = s3_client.generate_presigned_url(
                 "get_object",
@@ -1206,7 +1243,7 @@ async def download_user_submission_handler(
         logger.error(f"Error: {str(e)}")
         return CustomBackendError(
             message="Failed to download submission",
-            details=str(e),
+            details="Something went wrong. Please contact developers if the issue persists.",
         )
 
 
@@ -1273,5 +1310,5 @@ async def get_submission_interests_handler(
         logger.error(f"Error: {str(e)}")
         return CustomBackendError(
             message="Failed to get submission interests",
-            details=str(e),
+            details="Something went wrong. Please contact developers if the issue persists.",
         )

@@ -17,7 +17,12 @@ from ..file_validation import (
 )
 from ...configs.s3_config import s3_client, public_object_url
 from ...configs.env_config import env_config
-from ...database.discussion.models import CommentAttachment, DiscussionAttachment
+from ...database.discussion.models import (
+    Comment,
+    CommentAttachment,
+    DiscussionAttachment,
+)
+from .visibility import can_view_comment, can_view_discussion
 from ...schemas.discussion.attachment_requests import (
     DeleteAttachmentParams,
     GenerateDownloadUrlParams,
@@ -276,6 +281,18 @@ async def delete_attachment_handler(
         logger.info(f"{authorized_user['email']} - Execution completed")
 
 
+def _download_forbidden() -> CustomJSONResponse:
+    return CustomJSONResponse(
+        success=False,
+        status_code=status.HTTP_403_FORBIDDEN,
+        message="Forbidden access",
+        error={
+            "code": "FORBIDDEN",
+            "message": "You do not have permission to download this attachment.",
+        },
+    )
+
+
 async def generate_download_url_handler(
     req_params: GenerateDownloadUrlParams,
     authorized_user: AuthorizationData,
@@ -319,6 +336,11 @@ async def generate_download_url_handler(
                     },
                 )
 
+            if not can_view_discussion(
+                discussion_attachment.discussion, authorized_user
+            ):
+                return _download_forbidden()
+
             s3_key = discussion_attachment.s3_key
             file_name = discussion_attachment.attachment_metadata["file_name"]
 
@@ -326,7 +348,11 @@ async def generate_download_url_handler(
             stmt = (
                 select(CommentAttachment)
                 .filter(CommentAttachment.id == req_params.id)
-                .options(selectinload(CommentAttachment.comment))
+                .options(
+                    selectinload(CommentAttachment.comment).selectinload(
+                        Comment.discussion
+                    )
+                )
             )
             result = await db_session.execute(stmt)
             comment_attachment = result.scalar_one_or_none()
@@ -342,6 +368,9 @@ async def generate_download_url_handler(
                         "message": "The attachment you are trying to download does not exist. Please try again later or contact support if the issue persists.",
                     },
                 )
+
+            if not can_view_comment(comment_attachment.comment, authorized_user):
+                return _download_forbidden()
 
             s3_key = comment_attachment.s3_key
             file_name = comment_attachment.attachment_metadata["file_name"]

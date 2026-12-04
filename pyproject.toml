@@ -4,9 +4,9 @@ version = "0.1.0"
 description = "DX-Community layer is a FastAPI App which contains all the community services."
 readme = "README.md"
 license = "AGPL-3.0-only"
-requires-python = ">=3.13"
+requires-python = ">=3.13,<4.0"
 dependencies = [
-    "fastapi[standard] (>=0.119.0,<0.120.0)",
+    "fastapi[standard] (>=0.136.0,<0.137.0)",
     "sqlalchemy[asyncio] (>=2.0.44,<3.0.0)",
     "coloredlogs (>=15.0.1,<16.0.0)",
     "pydantic-settings (>=2.11.0,<3.0.0)",

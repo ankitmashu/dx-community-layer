@@ -2,7 +2,7 @@ from datetime import datetime
 import uuid
 from typing import List, Literal, Optional, Union, Any, Dict
 from typing import Any, Dict, List, Literal, Optional, Union
-from pydantic import BaseModel
+from pydantic import BaseModel, field_serializer
 
 from ...database.discussion.enums import (
     DiscussionsTypeEnum,
@@ -10,6 +10,7 @@ from ...database.discussion.enums import (
     DiscussionsStatusEnum,
 )
 from ..default_schemas import (
+    anonymous_request,
     BackendErrorResponse,
     CreatedResponse,
     BadRequestErrorResponse,
@@ -35,6 +36,10 @@ class UserSchema(BaseModel):
     email: str
 
     model_config = {"from_attributes": True}
+
+    @field_serializer("email")
+    def _hide_email_from_anonymous(self, email: str) -> str:
+        return "" if anonymous_request.get() else email
 
 
 class TagSchema(BaseModel):

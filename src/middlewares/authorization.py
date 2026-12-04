@@ -1,5 +1,6 @@
 import uuid
 import json
+import hashlib
 import httpx
 from jose import jwt
 from sqlalchemy.future import select
@@ -18,7 +19,7 @@ from ..database.challenge.models import User as ChallengeUser
 from ..configs.redis_config import redis_client
 from ..configs.db_config import get_challenge_db_session, get_discussion_db_session
 from ..schemas.custom_responses import CustomHttpException
-from ..schemas.default_schemas import AuthorizationData, UserRole
+from ..schemas.default_schemas import AuthorizationData, UserRole, anonymous_request
 
 
 class HttpBearerHeader(HTTPBearer):
@@ -76,10 +77,8 @@ class HttpBearerHeader(HTTPBearer):
     async def verify_token(self, token: str) -> dict:
         """Verify JWT, check expiry, and cache payload in Redis"""
 
-        try:
-            token_signature = token.split(".")[2]
-        except Exception as e:
-            logger.error(f"Failed to verify token: {e}")
+        if len(token.split(".")) != 3:
+            logger.error("Failed to verify token: invalid format")
             raise CustomHttpException(
                 status_code=status.HTTP_401_UNAUTHORIZED,
                 message="Unauthorized access",
@@ -87,15 +86,17 @@ class HttpBearerHeader(HTTPBearer):
                 error_details="Invalid token format",
             )
 
-        # Check Redis token cache
-        cached_payload = await self.redis_client.get(f"token:{token_signature}")
+        # Check Redis token cache. The key covers the whole token, so a cached
+        # signature cannot be reused with a different header or payload.
+        cache_key = f"token:{hashlib.sha256(token.encode()).hexdigest()}"
+        cached_payload = await self.redis_client.get(cache_key)
         if cached_payload:
             payload = json.loads(cached_payload)
             if (
                 payload.get("exp")
                 and datetime.now(timezone.utc).timestamp() > payload["exp"]
             ):
-                await self.redis_client.delete(f"token:{token_signature}")
+                await self.redis_client.delete(cache_key)
                 raise CustomHttpException(
                     status_code=status.HTTP_401_UNAUTHORIZED,
                     message="Unauthorized access",
@@ -109,7 +110,8 @@ class HttpBearerHeader(HTTPBearer):
         try:
             unverified_header = jwt.get_unverified_header(token)
             key = next(
-                (k for k in jwks["keys"] if k["kid"] == unverified_header["kid"]), None
+                (k for k in jwks["keys"] if k["kid"] == unverified_header.get("kid")),
+                None,
             )
             if not key:
                 raise CustomHttpException(
@@ -131,9 +133,7 @@ class HttpBearerHeader(HTTPBearer):
             exp_timestamp = payload.get("exp")
             if exp_timestamp:
                 ttl = int(exp_timestamp - datetime.now(timezone.utc).timestamp())
-                await self.redis_client.set(
-                    f"token:{token_signature}", json.dumps(payload), ex=ttl
-                )
+                await self.redis_client.set(cache_key, json.dumps(payload), ex=ttl)
 
             return payload
 
@@ -169,6 +169,7 @@ class HttpBearerHeader(HTTPBearer):
         email: str,
         service: Literal["discussion", "challenge"],
         db_session: AsyncSession,
+        email_verified: bool = False,
     ) -> uuid.UUID:
         """Ensure a User row exists and is up to date.
 
@@ -205,6 +206,19 @@ class HttpBearerHeader(HTTPBearer):
         # Lookup by id
         result = await db_session.execute(select(User).where(User.id == user_id))
         user = result.scalars().first()
+
+        # An unverified address must never give access to another user's record.
+        if not user and not email_verified:
+            existing = await db_session.execute(
+                select(User.id).where(User.email == email)
+            )
+            if existing.first():
+                raise CustomHttpException(
+                    status_code=status.HTTP_403_FORBIDDEN,
+                    message="Forbidden access",
+                    error_code="FORBIDDEN",
+                    error_details="Please verify your email address to continue.",
+                )
 
         effective_user_id: uuid.UUID
         try:
@@ -253,6 +267,8 @@ class HttpBearerHeader(HTTPBearer):
         discussion_db_session: AsyncSession = Depends(get_discussion_db_session),
         challenge_db_session: AsyncSession = Depends(get_challenge_db_session),
     ) -> AuthorizationData:
+        anonymous_request.set(True)
+
         if (not Authorization) and self.public:
             return AuthorizationData(
                 user_id=None,
@@ -322,7 +338,9 @@ class HttpBearerHeader(HTTPBearer):
             email=user_email,
             service=service,
             db_session=db_session,
+            email_verified=payload.get("email_verified") is True,
         )
+        anonymous_request.set(False)
 
         return AuthorizationData(
             user_id=effective_user_id,
