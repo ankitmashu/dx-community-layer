@@ -1,9 +1,15 @@
 import enum
 import uuid
+from contextvars import ContextVar
 from pydantic import BaseModel
 from typing import List, Literal, TypedDict, Union
 
 from ..configs.env_config import env_config
+
+
+# Set per request by the auth dependency; response schemas use it to withhold
+# personal data from callers who have not signed in.
+anonymous_request: ContextVar[bool] = ContextVar("anonymous_request", default=False)
 
 
 class UserRole(enum.Enum):

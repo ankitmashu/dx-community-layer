@@ -20,6 +20,7 @@ from ...database.challenge.models import (
     BookmarkedCompetition,
 )
 from ...middlewares.logging import logger
+from ...services.challenge.visibility import can_view_status, challenge_not_found
 from ...middlewares.authorization import (
     http_bearer_header,
     http_bearer_header_public,
@@ -105,6 +106,11 @@ async def users_list_challenges(
     - days_left (based on submission_ends_at, if available)
     """
     logger.info("User List Challenges API is being called")
+
+    if status_filter is not None and not can_view_status(
+        status_filter, authorized_user
+    ):
+        return challenge_not_found()
 
     # Participants count subquery
     participants_count_sq = (

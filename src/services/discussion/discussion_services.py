@@ -266,6 +266,12 @@ async def retrieve_discussions_handler(
                 )
             )
 
+        if req_params.choice == RetrieveDiscussionChoices.BOOKMARKED:
+            stmt = stmt.where(
+                (Discussion.status == DiscussionsStatusEnum.APPROVED)
+                | (Discussion.user_id == user_id)
+            )
+
         # -----------------------
         # Approved filter for non-owned
         # -----------------------
@@ -1829,6 +1835,8 @@ async def recent_bookmarked_discussions_handler(
             .where(
                 BookmarkedDiscussion.user_id == authorized_user["user_id"],
                 BookmarkedDiscussion.is_active.is_(True),
+                (Discussion.status == DiscussionsStatusEnum.APPROVED)
+                | (Discussion.user_id == authorized_user["user_id"]),
             )
             .order_by(BookmarkedDiscussion.created_at.desc())
             .limit(5)

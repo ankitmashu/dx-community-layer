@@ -391,6 +391,17 @@ async def admin_evaluate_submission(
     """
     logger.info("Admin Disqualify Submission API is being called")
 
+    if authorized_user["user_role"] != UserRole.COS_ADMIN:
+        return CustomJSONResponse(
+            success=False,
+            status_code=403,
+            message="Forbidden access",
+            error={
+                "code": "FORBIDDEN",
+                "details": "You are not authorized to access this resource.",
+            },
+        )
+
     return await admin_evaluate_submission_handler(
         req_params=req_params,
         authorized_user=authorized_user,

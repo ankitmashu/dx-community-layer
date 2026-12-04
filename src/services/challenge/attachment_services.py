@@ -5,6 +5,7 @@ from sqlalchemy.orm import selectinload
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from ...middlewares.logging import logger
+from .visibility import can_view_status, challenge_not_found
 from ..file_validation import (
     CHALLENGE_ATTACHMENT,
     CHALLENGE_IMAGE,
@@ -219,6 +220,9 @@ async def download_rules_and_guidelines_handler(
                 },
             )
 
+        if not can_view_status(competition.status, authorized_user):
+            return challenge_not_found()
+
         if not competition.rules_and_guidelines:
             logger.error(
                 f"{authorized_user['email']} - Rules and Guidelines not found for competition id: {competition_id}"
@@ -305,6 +309,9 @@ async def download_additional_assets_handler(
                     "details": "Competition does not exist for the provided id. Please check the id and try again.",
                 },
             )
+
+        if not can_view_status(competition.status, authorized_user):
+            return challenge_not_found()
 
         if not competition.datasets.additional_assets:
             logger.error(

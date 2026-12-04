@@ -21,6 +21,7 @@ from ..discussion.search_services import format_tsquery
 from ...services.challenge.submission_services import get_s3_file_metadata
 from ...configs.env_config import env_config
 from ...middlewares.logging import logger
+from .visibility import can_view_status, challenge_not_found
 from ..file_validation import (
     CHALLENGE_ATTACHMENT,
     CHALLENGE_RULES,
@@ -110,6 +111,9 @@ async def retrieve_challenge_by_id_handler(
                     "details": "Challenge not found for the provided challenge id. Please check the challenge id and try again.",
                 },
             )
+
+        if not can_view_status(chanllenge.status, authorized_user):
+            return challenge_not_found()
 
         # -----------------------
         # Serialize

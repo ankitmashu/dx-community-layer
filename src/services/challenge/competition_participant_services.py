@@ -99,7 +99,7 @@ async def user_join_competition_handler(
         await db_session.rollback()
         return CustomBackendError(
             message="Failed to join challenge",
-            details=str(exc),
+            details="Something went wrong. Please contact developers if the issue persists.",
         )
 
 
